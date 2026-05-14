@@ -204,3 +204,64 @@ def add_collab_tables():
     conn.commit()
     conn.close()
     print("[DB] Collab tables ready!")
+
+def add_notification_tables():
+    conn = get_db()
+    c    = conn.cursor()
+    c.execute("""CREATE TABLE IF NOT EXISTS notifications (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        uuid       TEXT UNIQUE NOT NULL,
+        user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        type       TEXT NOT NULL,
+        message    TEXT NOT NULL,
+        link_id    TEXT,
+        is_read    INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )""")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, is_read)")
+    conn.commit()
+    conn.close()
+    print("[DB] Notification tables ready!")
+
+def add_collab_room_tables():
+    conn = get_db()
+    c    = conn.cursor()
+    c.execute("""CREATE TABLE IF NOT EXISTS collab_rooms (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        uuid       TEXT UNIQUE NOT NULL,
+        artist1_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        artist2_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        title      TEXT NOT NULL DEFAULT 'Untitled Collab',
+        status     TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(artist1_id, artist2_id)
+    )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS collab_room_notes (
+        id       INTEGER PRIMARY KEY AUTOINCREMENT,
+        uuid     TEXT UNIQUE NOT NULL,
+        room_id  INTEGER NOT NULL REFERENCES collab_rooms(id) ON DELETE CASCADE,
+        user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        body     TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS collab_room_checklist (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        uuid       TEXT UNIQUE NOT NULL,
+        room_id    INTEGER NOT NULL REFERENCES collab_rooms(id) ON DELETE CASCADE,
+        label      TEXT NOT NULL,
+        done       INTEGER NOT NULL DEFAULT 0,
+        created_by INTEGER NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS collab_room_files (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        uuid       TEXT UNIQUE NOT NULL,
+        room_id    INTEGER NOT NULL REFERENCES collab_rooms(id) ON DELETE CASCADE,
+        user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        label      TEXT NOT NULL,
+        url        TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )""")
+    conn.commit()
+    conn.close()
+    print("[DB] Collab room tables ready!")

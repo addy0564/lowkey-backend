@@ -2,6 +2,7 @@ import uuid as uuid_lib
 from flask import Blueprint, request, jsonify, g
 from db.database import get_db
 from middleware.guards import require_auth
+from routes.notifications import create_notification
 
 friends_bp = Blueprint("friends", __name__, url_prefix="/api/friends")
 
@@ -39,6 +40,9 @@ def send_request(username):
         "INSERT INTO friend_requests (uuid, sender_id, receiver_id) VALUES (?,?,?)",
         (req_uuid, g.user_id, user["id"])
     )
+    me = db.execute("SELECT username FROM users WHERE id=?", (g.user_id,)).fetchone()
+    create_notification(db, user["id"], "connect_request",
+        f"@{me['username']} wants to connect with you!", g.user_id)
     db.commit(); db.close()
     return jsonify({"message": f"Friend request sent to @{username}"}), 201
 
@@ -56,6 +60,10 @@ def accept_request(req_uuid):
         db.close(); return jsonify({"error": "Request not found"}), 404
 
     db.execute("UPDATE friend_requests SET status='accepted' WHERE uuid=?", (req_uuid,))
+    # Notify the sender that request was accepted
+    me = db.execute("SELECT username FROM users WHERE id=?", (g.user_id,)).fetchone()
+    create_notification(db, req["sender_id"], "connect_accepted",
+        f"@{me['username']} accepted your connection request!", g.user_id)
     db.commit(); db.close()
     return jsonify({"message": "Friend request accepted!"}), 200
 

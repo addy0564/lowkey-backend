@@ -2,6 +2,7 @@ import os, uuid as uuid_lib
 from flask import Blueprint, request, jsonify, g, current_app, send_from_directory
 from db.database import get_db
 from middleware.guards import require_auth, require_role
+from routes.notifications import create_notification
 
 tracks_bp = Blueprint("tracks", __name__, url_prefix="/api/tracks")
 
@@ -24,9 +25,11 @@ def upload_track():
         return jsonify({"error": "No audio file (field: 'audio')"}), 400
 
     audio = request.files["audio"]
-    title = (request.form.get("title") or "").strip()
-    genre = (request.form.get("genre") or "").strip()
-    desc  = (request.form.get("description") or "").strip()
+    title        = (request.form.get("title") or "").strip()
+    genre        = (request.form.get("genre") or "").strip()
+    desc         = (request.form.get("description") or "").strip()
+    vibe         = (request.form.get("vibe") or "").strip()
+    collab_with  = (request.form.get("collab_with") or "").strip()
 
     if not title:
         return jsonify({"error": "Track title is required"}), 422
@@ -62,10 +65,17 @@ def upload_track():
                 cover_url = f"/uploads/covers/{cfname}"
 
     db  = get_db()
+    # Validate collab_with if provided
+    collab_user_id = None
+    if collab_with:
+        cu = db.execute("SELECT id FROM users WHERE username=? COLLATE NOCASE",(collab_with,)).fetchone()
+        if cu: collab_user_id = cu["id"]
+
+    track_uuid = str(uuid_lib.uuid4())
     cur = db.execute(
-        """INSERT INTO tracks (uuid,user_id,title,genre,description,audio_url,cover_url,file_size)
-           VALUES (?,?,?,?,?,?,?,?)""",
-        (str(uuid_lib.uuid4()), g.user_id, title, genre, desc, audio_url, cover_url, size)
+        """INSERT INTO tracks (uuid,user_id,title,genre,description,audio_url,cover_url,file_size,vibe,collab_with)
+           VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        (track_uuid, g.user_id, title, genre, desc, audio_url, cover_url, size, vibe, collab_with or None)
     )
     track_id = cur.lastrowid
     db.execute("UPDATE profiles SET track_count=track_count+1 WHERE user_id=?", (g.user_id,))
@@ -116,9 +126,11 @@ def list_tracks():
     offset = (page-1)*limit
     genre = request.args.get("genre","").strip()
     q     = request.args.get("q","").strip()
+    vibe  = request.args.get("vibe","").strip()
 
     cond   = ["t.is_active=1"]; params = []
     if genre: cond.append("t.genre=?"); params.append(genre)
+    if vibe:  cond.append("t.vibe=?");  params.append(vibe)
     if q:     cond.append("(t.title LIKE ? OR u.username LIKE ?)"); params+=[f"%{q}%",f"%{q}%"]
     where = " AND ".join(cond)
 
@@ -153,6 +165,28 @@ def artist_tracks(username):
     db.close()
     return jsonify({"tracks":[_tr(r,r["username"]) for r in rows],"total":total,"page":page,"limit":limit}), 200
 
+
+
+
+# ── GET /api/tracks/collabs/:username — get collab tracks ────────────────────
+@tracks_bp.route("/collabs/<username>", methods=["GET"])
+def collab_tracks(username):
+    db   = get_db()
+    user = db.execute("SELECT * FROM users WHERE username=? COLLATE NOCASE",(username,)).fetchone()
+    if not user:
+        db.close(); return jsonify({"error":"Artist not found"}), 404
+    # Tracks where this user is uploader OR collab partner
+    rows = db.execute("""
+        SELECT t.*,u.username FROM tracks t JOIN users u ON u.id=t.user_id
+        WHERE t.is_active=1
+        AND (
+            (t.user_id=? AND t.collab_with IS NOT NULL)
+            OR (t.collab_with=?)
+        )
+        ORDER BY t.created_at DESC
+    """,(user["id"], username)).fetchall()
+    db.close()
+    return jsonify({"tracks":[_tr(r,r["username"]) for r in rows]}), 200
 
 # ── GET /api/tracks/:uuid ──────────────────────────────────────────────────────
 @tracks_bp.route("/<track_uuid>", methods=["GET"])
@@ -198,6 +232,11 @@ def like_track(track_uuid):
         return jsonify({"message":"Unliked","liked":False}), 200
     db.execute("INSERT INTO track_likes (user_id,track_id) VALUES (?,?)",(g.user_id,track["id"]))
     db.execute("UPDATE tracks SET like_count=like_count+1 WHERE id=?",(track["id"],))
+    # Notify track owner
+    me = db.execute("SELECT username FROM users WHERE id=?", (g.user_id,)).fetchone()
+    if track["user_id"] != g.user_id:
+        msg = '@' + me['username'] + ' liked your track "' + track['title'] + '"'
+        create_notification(db, track["user_id"], "like", msg, track["uuid"])
     db.commit(); db.close()
     return jsonify({"message":"Liked!","liked":True}), 200
 
@@ -214,7 +253,7 @@ def edit_track(track_uuid):
         db.close(); return jsonify({"error": "Track not found or not yours"}), 404
 
     data  = request.get_json(silent=True) or {}
-    allowed = {"title", "genre", "description"}
+    allowed = {"title", "genre", "description", "vibe"}
     updates = {k: v for k, v in data.items() if k in allowed}
 
     if "title" in updates and not updates["title"].strip():
@@ -265,6 +304,8 @@ def _tr(t, username):
         "description":   t["description"],
         "audio_url":     t["audio_url"],
         "cover_url":     t["cover_url"] if t["cover_url"] else None,
+        "vibe":          t["vibe"] if "vibe" in t.keys() else None,
+        "collab_with":   t["collab_with"] if "collab_with" in t.keys() else None,
         "duration":      t["duration"]  if "duration"  in t.keys() else None,
         "play_count":    t["play_count"],
         "like_count":    t["like_count"],

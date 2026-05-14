@@ -2,6 +2,7 @@ import uuid as uuid_lib
 from flask import Blueprint, request, jsonify, g
 from db.database import get_db
 from middleware.guards import require_auth
+from routes.notifications import create_notification
 
 comments_bp = Blueprint("comments", __name__, url_prefix="/api/comments")
 
